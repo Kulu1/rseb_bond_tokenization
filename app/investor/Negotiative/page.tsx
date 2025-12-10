@@ -1160,7 +1160,7 @@ export default function NegotiationsPage() {
                 <div className="space-y-1">
                   <p className="text-xs text-gray-500">Amount</p>
                   <p className="text-sm font-semibold">
-                    {formatCurrency(offer.proposedTotalAmount)}
+                    {formatCurrency(offer.proposedTotalAmount / 10)}
                   </p>
                 </div>
                 <div className="space-y-1">
@@ -1251,7 +1251,7 @@ export default function NegotiationsPage() {
                 <div className="space-y-1">
                   <p className="text-xs text-gray-500">Amount</p>
                   <p className="text-sm font-semibold">
-                    {formatCurrency(offer.proposedTotalAmount)}
+                    {formatCurrency(offer.proposedTotalAmount / 10)}
                   </p>
                 </div>
                 <div className="space-y-1">
@@ -1604,7 +1604,7 @@ export default function NegotiationsPage() {
                           </p>
                           <p className="text-lg font-bold text-gray-900">
                             {formatCurrency(
-                              selectedOffer.proposedTotalAmount
+                              selectedOffer.proposedTotalAmount / 10
                             )}
                           </p>
                         </div>
@@ -1651,7 +1651,7 @@ export default function NegotiationsPage() {
                             </div>
                             <p className="text-2xl font-bold text-blue-900">
                               {formatCurrency(
-                                (selectedOffer.proposedTotalAmount *
+                                ((selectedOffer.proposedTotalAmount / 10) *
                                   selectedOffer.proposedInterestRate) /
                                   100
                               )}
