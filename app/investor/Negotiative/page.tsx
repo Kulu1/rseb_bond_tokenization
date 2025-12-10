@@ -1671,7 +1671,7 @@ export default function NegotiationsPage() {
                             <p className="text-2xl font-bold text-purple-900">
                               {formatCurrency(
                                 selectedOffer.units *
-                                  (selectedOffer.bondDetails?.faceValue || 1000)
+                                  ((selectedOffer.bondDetails?.faceValue || 1000) / 10)
                               )}
                             </p>
                             <p className="text-sm text-purple-700 mt-1">

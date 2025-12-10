@@ -1688,7 +1688,7 @@ const MobileBondCard = forwardRef<
         <div className="space-y-1">
           <p className="text-xs font-medium text-gray-500">Face Value</p>
           <p className={`text-base font-bold ${dim}`}>
-            {formatBigIntCurrency(bond.face_value)}
+            {Number(bond.face_value) / 10}
           </p>
         </div>
       </div>
