@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
@@ -17,6 +17,9 @@ import {
 import Navbar from "@/Components/UserNavbar";
 import Footer from "../../../Components/UserFooter";
 
+// ✅ IMPORT YOUR SERVER FUNCTION (adjust path if different)
+import { fetchBonds } from "@/server/bond/creation"; // <-- change to your real path
+import { fetchResaleBonds } from "@/server/db_actions/action";
 // ========================= Types =========================
 
 type Status = "up" | "down" | "flat";
@@ -28,11 +31,14 @@ interface TableBond {
   interestRate: number;
   totalUnits: number;
   availableUnits: number;
-  faceValue: number; // per unit (store as integer for nicer formatting)
+  faceValue: number; // stored as integer (cents-like)
   status: Status;
   disabled?: boolean;
   market: MarketTab;
 }
+
+// If you want better typing, define this to match your Prisma model + computed fields:
+type BondApi = any; // for now keep it 'any' to avoid TS issues; you can refine later
 
 // ========================= Animation variants =========================
 
@@ -63,75 +69,58 @@ const nfCurrency = new Intl.NumberFormat("en-IN", {
   maximumFractionDigits: 0,
 });
 
-// ========================= Static marketplace data (demo) =========================
+// ========================= Helper: map API → TableBond =========================
 
-const ALL_BONDS: TableBond[] = [
-  // Primary market
-  {
-    id: "1",
-    name: "RICB 5-Year Bond",
-    interestRate: 5.0,
-    totalUnits: 1000,
-    availableUnits: 900,
-    faceValue: 1500_00, // 1,500 BTN
-    status: "up",
-    market: "primary",
-  },
-  {
-    id: "2",
-    name: "GMC 7-Year Bond",
-    interestRate: 7.0,
-    totalUnits: 2000,
-    availableUnits: 1200,
-    faceValue: 1000_00,
-    status: "up",
-    market: "primary",
-  },
-  {
-    id: "3",
-    name: "RTA Infrastructure Bond",
-    interestRate: 5.0,
-    totalUnits: 1500,
-    availableUnits: 300,
-    faceValue: 500_00,
-    status: "down",
-    disabled: true,
-    market: "primary",
-  },
-  {
-    id: "4",
-    name: "GovTech Digital Bond",
-    interestRate: 4.2,
-    totalUnits: 800,
-    availableUnits: 0,
-    faceValue: 600_00,
-    status: "flat",
-    disabled: true,
-    market: "primary",
-  },
+function mapBondToTableBond(
+  b: BondApi,
+  market: MarketTab
+): TableBond {
+  // You MUST adjust these field names to your actual Prisma schema fields.
+  // These are educated guesses:
 
-  // Resale market
-  {
-    id: "5",
-    name: "RICB 5-Year Bond (Resale)",
-    interestRate: 5.1,
-    totalUnits: 300,
-    availableUnits: 120,
-    faceValue: 1500_00,
-    status: "up",
-    market: "resale",
-  },
-  {
-    id: "6",
-    name: "GMC 7-Year Bond (Resale)",
-    interestRate: 7.1,
-    totalUnits: 500,
-    availableUnits: 80,
-    faceValue: 1000_00,
-    status: "up",
-    market: "resale",
-  },
-];
+  // coupon/interest rate (in %)
+  const interestRate =
+    Number((b.coupon_rate_pct ?? b.coupon_rate ?? 0) as number);
+
+  // total units (number of bond units, not BTN amount)
+  const totalUnits = Number(
+    (b.total_units ?? b.units_total ?? 0) as number
+  );
+
+  // subscribed / remaining units
+  const unitsSubscribed = Number(
+    (b.units_subscribed ?? 0) as number
+  );
+  const availableUnits = Number(
+    (b.available_units ?? b.units_remaining ?? totalUnits - unitsSubscribed) as number
+  );
+
+  // face_value is stored in tenths (per your formatBtnFromTenths)
+  // Current UI expects `faceValue` in "cents" so we divide by 100 for display:
+  // nfCurrency.format(faceValue / 100)
+  //
+  // If face_value is tenths:
+  //   BTN = face_value / 10
+  //   We want cents-int = BTN * 100 = face_value * 10
+  const rawFaceValueTenths = Number((b.face_value ?? 0) as number);
+  const faceValue = rawFaceValueTenths * 10;
+
+  // Choose status based on some logic (for demo we use simple mapping)
+  const status: Status =
+    availableUnits === 0 ? "down" : "up";
+
+  return {
+    id: String(b.id),
+    name: String(b.name ?? "Untitled Bond"),
+    interestRate,
+    totalUnits,
+    availableUnits,
+    faceValue,
+    status,
+    disabled: availableUnits === 0,
+    market,
+  };
+}
 
 // ========================= Filter Dropdown =========================
 
@@ -152,7 +141,9 @@ function FilterDropdown({
       className="absolute top-full right-0 mt-2 w-48 bg-white rounded-xl shadow-lg border border-gray-200 py-2 z-50"
     >
       <div className="px-4 py-2 border-b border-gray-100">
-        <span className="text-sm font-medium text-gray-700">Filter Bonds</span>
+        <span className="text-sm font-medium text-gray-700">
+          Filter Bonds
+        </span>
       </div>
       {[
         { key: "all", label: "All Bonds" },
@@ -166,7 +157,9 @@ function FilterDropdown({
             close();
           }}
           className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-gray-50 transition-colors duration-150 ${
-            activeFilter === filter.key ? "bg-blue-50 text-blue-600" : "text-gray-700"
+            activeFilter === filter.key
+              ? "bg-blue-50 text-blue-600"
+              : "text-gray-700"
           }`}
         >
           <div
@@ -190,33 +183,75 @@ function FilterDropdown({
 export default function BondsSection() {
   const router = useRouter();
 
-  // "Newly added bonds" card – demo content
-  const newlyAdded = [
-    { name: "RICB Bond", rate: "+5% yr", amount: "Nu 1,000,000" },
-    { name: "GMC Bond", rate: "+7% yr", amount: "Nu 1,000,000,000" },
-    { name: "RTA Bond", rate: "+5% yr", amount: "Nu 5,000,000" },
-    { name: "GovTech Bond", rate: "+4.2% yr", amount: "Nu 60,000" },
-  ];
+  // Dynamic data
+  const [primaryBonds, setPrimaryBonds] = useState<TableBond[]>([]);
+  const [resaleBonds, setResaleBonds] = useState<TableBond[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [activeFilter, setActiveFilter] = useState<"all" | "active" | "inactive">("all");
   const [showFilterDropdown, setShowFilterDropdown] = useState(false);
   const [activeMarket, setActiveMarket] = useState<MarketTab>("primary");
 
-  // Navigate to tokens page (fixed path as you requested)
-  const goToBondDetails = () => {
-    router.push("/user/aboutus/tokens");
+  // ✅ Navigate to bond details with bondId as query param
+  const goToBondDetails = (bondId: string) => {
+    router.push(`/user/aboutus/tokens?bondId=${bondId}`);
   };
 
-  // Filter rows based on search, filter, and active market
-  const baseRowsForMarket = useMemo(
-    () => ALL_BONDS.filter((b) => b.market === activeMarket),
-    [activeMarket]
-  );
+  // ========== Fetch data on mount ==========
 
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadBonds() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        // Adjust page & limit as needed
+        const [primaryRaw, resaleRaw] = await Promise.all([
+          fetchBonds(1, 50, false), // allocated = false → primary offerings
+          fetchBonds(1, 50, true),  // allocated = true → resale / allocated bonds
+        ]);
+
+        if (cancelled) return;
+
+        const primaryMapped = (primaryRaw as BondApi[]).map((b) =>
+          mapBondToTableBond(b, "primary")
+        );
+        const resaleMapped = (resaleRaw as BondApi[]).map((b) =>
+          mapBondToTableBond(b, "resale")
+        );
+
+        setPrimaryBonds(primaryMapped);
+        setResaleBonds(resaleMapped);
+      } catch (err) {
+        console.error("Failed to load bonds:", err);
+        if (!cancelled) setError("Failed to load bonds. Please try again later.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadBonds();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ========== Derived rows based on selected market ==========
+
+  const baseRowsForMarket = useMemo(() => {
+    return activeMarket === "primary" ? primaryBonds : resaleBonds;
+  }, [activeMarket, primaryBonds, resaleBonds]);
+
+  // Search + filter
   const filteredRows = useMemo(() => {
     return baseRowsForMarket.filter((row) => {
-      const matchesSearch = row.name.toLowerCase().includes(searchQuery.toLowerCase());
+      const matchesSearch = row.name
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase());
       const matchesFilter =
         activeFilter === "all" ||
         (activeFilter === "active" && !row.disabled) ||
@@ -234,7 +269,10 @@ export default function BondsSection() {
     const avgInterest =
       baseRowsForMarket.reduce((sum, b) => sum + b.interestRate, 0) /
       baseRowsForMarket.length;
-    const totalUnits = baseRowsForMarket.reduce((sum, b) => sum + b.totalUnits, 0);
+    const totalUnits = baseRowsForMarket.reduce(
+      (sum, b) => sum + b.totalUnits,
+      0
+    );
     const avgFaceValue =
       baseRowsForMarket.reduce((sum, b) => sum + b.faceValue, 0) /
       baseRowsForMarket.length;
@@ -242,8 +280,21 @@ export default function BondsSection() {
     return { totalOfferings, avgInterest, totalUnits, avgFaceValue };
   }, [baseRowsForMarket]);
 
-  const primaryCount = ALL_BONDS.filter((b) => b.market === "primary").length;
-  const resaleCount = ALL_BONDS.filter((b) => b.market === "resale").length;
+  // Newly added card – dynamic from top few bonds (any market)
+  const newlyAdded = useMemo(() => {
+    const combined = [...primaryBonds, ...resaleBonds];
+    if (combined.length === 0) return [];
+
+    // already ordered by created_at desc in fetchBonds
+    return combined.slice(0, 4).map((bond) => ({
+      name: bond.name,
+      rate: `+${bond.interestRate.toFixed(2)}% yr`,
+      amount: nfCurrency.format((bond.faceValue / 100) * bond.totalUnits),
+    }));
+  }, [primaryBonds, resaleBonds]);
+
+  const primaryCount = primaryBonds.length;
+  const resaleCount = resaleBonds.length;
 
   return (
     <main className="bg-white w-full min-h-screen">
@@ -265,36 +316,48 @@ export default function BondsSection() {
                 <span className="flex-1 ml-3 h-[2px] bg-indigo-700 rounded" />
               </div>
 
-              <ul className="space-y-3 sm:space-y-4">
-                {newlyAdded.map((bond, i) => (
-                  <motion.li
-                    key={i}
-                    initial={{ opacity: 0, x: -10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.08 }}
-                    className="flex items-center justify-between text-[14px] sm:text-sm text-gray-700 hover:bg-gray-50 p-2 rounded-lg transition-colors"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="relative h-8 w-8 rounded-lg bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
-                        <Image
-                          src="/logo.png"
-                          alt={bond.name}
-                          width={16}
-                          height={16}
-                          className="object-contain"
-                        />
+              {loading && newlyAdded.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  Loading latest bonds...
+                </p>
+              ) : newlyAdded.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  No bonds available yet.
+                </p>
+              ) : (
+                <ul className="space-y-3 sm:space-y-4">
+                  {newlyAdded.map((bond, i) => (
+                    <motion.li
+                      key={bond.name + i}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: i * 0.08 }}
+                      className="flex items-center justify-between text-[14px] sm:text-sm text-gray-700 hover:bg-gray-50 p-2 rounded-lg transition-colors"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="relative h-8 w-8 rounded-lg bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+                          <Image
+                            src="/logo.png"
+                            alt={bond.name}
+                            width={16}
+                            height={16}
+                            className="object-contain"
+                          />
+                        </div>
+                        <span className="font-medium">{bond.name}</span>
                       </div>
-                      <span className="font-medium">{bond.name}</span>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <span className="text-green-500 font-medium bg-green-50 px-2 py-1 rounded-md">
-                        {bond.rate}
-                      </span>
-                      <span className="text-gray-900 font-semibold">{bond.amount}</span>
-                    </div>
-                  </motion.li>
-                ))}
-              </ul>
+                      <div className="flex items-center gap-4">
+                        <span className="text-green-500 font-medium bg-green-50 px-2 py-1 rounded-md">
+                          {bond.rate}
+                        </span>
+                        <span className="text-gray-900 font-semibold">
+                          {bond.amount}
+                        </span>
+                      </div>
+                    </motion.li>
+                  ))}
+                </ul>
+              )}
             </motion.div>
 
             {/* RIGHT: BTN Coin CTA */}
@@ -319,10 +382,11 @@ export default function BondsSection() {
                   Turn your Ngultrum into Digital BTN Coins
                 </h3>
                 <p className="text-gray-600 text-sm mt-1 leading-relaxed">
-                  Subscribe instantly, own your share of Bhutan&apos;s digital future.
+                  Subscribe instantly, own your share of Bhutan&apos;s digital
+                  future.
                 </p>
                 <button
-                  onClick={goToBondDetails}
+                  onClick={() => router.push("/user/aboutus/tokens")}
                   className="mt-4 bg-[#2F2A7B] hover:bg-[#4338CA] text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 shadow-sm hover:shadow transform hover:-translate-y-0.5"
                 >
                   Get BTN Coins Now
@@ -346,9 +410,9 @@ export default function BondsSection() {
                 Bond marketplace
               </h2>
               <p className="mt-2 text-sm text-gray-600 max-w-3xl">
-                Explore Bhutanese government and corporate bonds in both primary and
-                resale markets. View interest rates, available units, and indicative
-                face values.
+                Explore Bhutanese government and corporate bonds in both
+                primary and resale markets. View interest rates, available
+                units, and indicative face values.
               </p>
 
               {/* Active Filter Badge */}
@@ -358,7 +422,9 @@ export default function BondsSection() {
                   animate={{ opacity: 1, scale: 1 }}
                   className="flex items-center gap-2 mt-3"
                 >
-                  <span className="text-sm text-gray-600">Active filter:</span>
+                  <span className="text-sm text-gray-600">
+                    Active filter:
+                  </span>
                   <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm">
                     <span>
                       {activeFilter === "all"
@@ -398,7 +464,9 @@ export default function BondsSection() {
               <div className="filter-dropdown-container relative">
                 <button
                   className="h-11 px-4 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 transition-colors flex items-center gap-2 justify-center sm:justify-start min-w-[100px]"
-                  onClick={() => setShowFilterDropdown(!showFilterDropdown)}
+                  onClick={() =>
+                    setShowFilterDropdown(!showFilterDropdown)
+                  }
                   aria-expanded={showFilterDropdown}
                   aria-haspopup="true"
                 >
@@ -421,6 +489,19 @@ export default function BondsSection() {
             </div>
           </motion.div>
 
+          {/* Error / Loading banner */}
+          {error && (
+            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
+              {error}
+            </div>
+          )}
+
+          {loading && baseRowsForMarket.length === 0 && (
+            <div className="mb-4 text-sm text-gray-500">
+              Loading bonds...
+            </div>
+          )}
+
           {/* Stats Overview */}
           {stats && (
             <motion.div
@@ -431,7 +512,10 @@ export default function BondsSection() {
                 <div className="flex items-center justify-between">
                   <div>
                     <p className="text-xs sm:text-sm font-medium text-gray-600">
-                      Total {activeMarket === "primary" ? "offerings" : "resale listings"}
+                      Total{" "}
+                      {activeMarket === "primary"
+                        ? "offerings"
+                        : "resale listings"}
                     </p>
                     <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
                       {stats.totalOfferings}
@@ -495,7 +579,11 @@ export default function BondsSection() {
 
           {/* Tabs for Primary / Resale */}
           <div className="mt-4 border-b border-gray-200">
-            <div className="flex gap-1" role="tablist" aria-label="Bond markets">
+            <div
+              className="flex gap-1"
+              role="tablist"
+              aria-label="Bond markets"
+            >
               <button
                 role="tab"
                 aria-selected={activeMarket === "primary"}
@@ -543,7 +631,7 @@ export default function BondsSection() {
           </div>
 
           {/* Empty State */}
-          {filteredRows.length === 0 && (
+          {!loading && filteredRows.length === 0 && (
             <motion.div
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
@@ -627,7 +715,9 @@ export default function BondsSection() {
                     <AnimatePresence>
                       {filteredRows.map((row) => {
                         const disabled = !!row.disabled;
-                        const dimClass = disabled ? "text-gray-300" : "text-gray-900";
+                        const dimClass = disabled
+                          ? "text-gray-300"
+                          : "text-gray-900";
 
                         const pct =
                           row.totalUnits > 0
@@ -657,7 +747,9 @@ export default function BondsSection() {
                                       alt="Bond"
                                       width={24}
                                       height={24}
-                                      className={`object-contain ${disabled ? "opacity-40" : ""}`}
+                                      className={`object-contain ${
+                                        disabled ? "opacity-40" : ""
+                                      }`}
                                     />
                                   </div>
                                   <span
@@ -672,12 +764,16 @@ export default function BondsSection() {
                                   />
                                 </div>
                                 <div>
-                                  <span className={`text-base font-semibold ${dimClass} block`}>
+                                  <span
+                                    className={`text-base font-semibold ${dimClass} block`}
+                                  >
                                     {row.name}
                                   </span>
                                   <span
                                     className={`text-sm ${
-                                      disabled ? "text-gray-300" : "text-gray-500"
+                                      disabled
+                                        ? "text-gray-300"
+                                        : "text-gray-500"
                                     } mt-0.5 block`}
                                   >
                                     {row.market === "primary"
@@ -692,7 +788,9 @@ export default function BondsSection() {
                             <td className="py-5 px-4">
                               <div
                                 className={`text-lg font-bold ${
-                                  disabled ? "text-gray-300" : "text-emerald-600"
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-emerald-600"
                                 }`}
                               >
                                 {row.interestRate.toFixed(2)}%
@@ -706,7 +804,9 @@ export default function BondsSection() {
                             <td className="py-5 px-4">
                               <div
                                 className={`text-base font-medium ${
-                                  disabled ? "text-gray-300" : "text-gray-900"
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-gray-900"
                                 }`}
                               >
                                 {nfInt.format(row.totalUnits)}
@@ -717,7 +817,9 @@ export default function BondsSection() {
                             <td className="py-5 px-4">
                               <div
                                 className={`text-base font-medium ${
-                                  disabled ? "text-gray-300" : "text-gray-900"
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-gray-900"
                                 }`}
                               >
                                 {nfInt.format(row.availableUnits)}
@@ -740,7 +842,9 @@ export default function BondsSection() {
                             <td className="py-5 px-4">
                               <div
                                 className={`text-base font-bold ${
-                                  disabled ? "text-gray-300" : "text-gray-900"
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-gray-900"
                                 }`}
                               >
                                 {nfCurrency.format(row.faceValue / 100)}
@@ -754,7 +858,7 @@ export default function BondsSection() {
                             <td className="py-5 pl-4 pr-6">
                               <button
                                 type="button"
-                                onClick={goToBondDetails}
+                                onClick={() => goToBondDetails(row.id)}
                                 className="inline-flex items-center gap-2 rounded-lg bg-[#5B50D9] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#4a45b5] transition-colors shadow-sm hover:shadow-md transform hover:-translate-y-0.5"
                               >
                                 <IoDocumentTextOutline className="w-4 h-4" />
@@ -777,8 +881,12 @@ export default function BondsSection() {
               <AnimatePresence>
                 {filteredRows.map((row) => {
                   const disabled = !!row.disabled;
-                  const dimClass = disabled ? "text-gray-300" : "text-gray-900";
-                  const rateClass = disabled ? "text-gray-300" : "text-emerald-600";
+                  const dimClass = disabled
+                    ? "text-gray-300"
+                    : "text-gray-900";
+                  const rateClass = disabled
+                    ? "text-gray-300"
+                    : "text-emerald-600";
 
                   const pct =
                     row.totalUnits > 0
@@ -808,7 +916,9 @@ export default function BondsSection() {
                                 alt="Bond"
                                 width={24}
                                 height={24}
-                                className={`object-contain ${disabled ? "opacity-40" : ""}`}
+                                className={`object-contain ${
+                                  disabled ? "opacity-40" : ""
+                                }`}
                               />
                             </div>
                             <span
@@ -879,7 +989,7 @@ export default function BondsSection() {
                       <div className="pt-3 border-top border-gray-100">
                         <button
                           type="button"
-                          onClick={goToBondDetails}
+                          onClick={() => goToBondDetails(row.id)}
                           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B50D9] px-4 py-3 text-sm font-semibold text-white hover:bg-[#4a45b5] transition-colors shadow-sm transform hover:-translate-y-0.5"
                         >
                           <IoDocumentTextOutline className="w-4 h-4" />
