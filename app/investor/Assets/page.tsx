@@ -3,7 +3,7 @@
 
 import { useMemo, useState, useEffect, useRef } from "react";
 import InvestorSideNavbar from "@/Components/InvestorSideNavbar";
-import { fetchInvestorEarnings } from "@/server/db_actions/action";
+import { fetchInvestorEarnings, fetchInvestorAllocations } from "@/server/db_actions/action";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   IoCheckmarkCircle,
@@ -21,6 +21,7 @@ import {
   IoSearchOutline,
   IoArrowRedoOutline,
 } from "react-icons/io5";
+import { useCurrentUser } from "@/context/UserContext";
 
 /* ========================= Types ========================= */
 
@@ -869,7 +870,7 @@ export default function EarningsPage() {
     isOpen: false,
     row: null
   });
-
+  const  currentUser = useCurrentUser();
   const sliderRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -877,7 +878,7 @@ export default function EarningsPage() {
       try {
         setLoading(true);
         setError(null);
-        const data = await fetchInvestorEarnings();
+        const data = await fetchInvestorAllocations(currentUser.id);
         setRows(data as Row[]);
       } catch (e: any) {
         console.error(e);
