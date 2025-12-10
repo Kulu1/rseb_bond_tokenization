@@ -1553,7 +1553,7 @@ const BondRow = forwardRef<
       {/* Face value */}
       <td className="py-5 px-4">
         <div className={`text-base font-bold ${dim}`}>
-          {Number(bond.face_value) / 10}
+          {formatBigIntCurrency(bond.face_value)}
         </div>
         <div className="text-xs text-gray-500 mt-0.5">per unit</div>
       </td>
@@ -1688,7 +1688,7 @@ const MobileBondCard = forwardRef<
         <div className="space-y-1">
           <p className="text-xs font-medium text-gray-500">Face Value</p>
           <p className={`text-base font-bold ${dim}`}>
-            {Number(bond.face_value) / 10}
+            {formatBigIntCurrency(bond.face_value)}
           </p>
         </div>
       </div>
