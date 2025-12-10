@@ -451,7 +451,7 @@ export async function createNegotiationOfferForListing(params: {
 
   // Convert to tenths (same convention as the rest of your system)
   const unitsTenths = BigInt(Math.round(units * 10));
-  const totalAmount = BigInt(Math.round(proposedTotalAmountNu));
+  const totalAmount = BigInt(proposedTotalAmountNu * 10);
 
   const row = await db.negotiationOffers.create({
     data: {
