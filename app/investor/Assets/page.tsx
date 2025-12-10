@@ -467,7 +467,7 @@ function SellBondModal({
 
   const handleConfirm = async () => {
     if (!isValid) return;
-    
+
     setStep("confirm");
   };
 
@@ -475,13 +475,13 @@ function SellBondModal({
     try {
       setStep("processing");
       setSellLoading(true);
-      
+
       await onConfirm(amount);
-      
+
       // Simulate transaction hash (replace with actual from blockchain)
       setTransactionHash(`0x${Math.random().toString(16).slice(2, 42)}`);
       setStep("success");
-      
+
       // Auto close after success
       setTimeout(() => {
         handleClose();
@@ -505,14 +505,14 @@ function SellBondModal({
             className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm"
             onClick={handleClose}
           />
-          
+
           {/* Modal */}
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
             <motion.div
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.8 }}
-              transition={{ 
+              transition={{
                 type: "spring",
                 damping: 25,
                 stiffness: 300,
@@ -521,7 +521,7 @@ function SellBondModal({
               className="w-full max-w-md"
             >
               <div className="relative bg-white rounded-2xl shadow-xl overflow-hidden border border-gray-200">
-                
+
                 {/* Header */}
                 <div className="relative p-6 bg-gradient-to-r from-red-50 to-orange-50 border-b border-red-100">
                   <button
@@ -530,7 +530,7 @@ function SellBondModal({
                   >
                     <span className="text-xl">×</span>
                   </button>
-                  
+
                   <div className="flex items-center gap-3">
                     <div className="p-2 bg-red-100 rounded-xl">
                       <IoArrowRedoOutline className="w-6 h-6 text-red-600" />
@@ -540,8 +540,8 @@ function SellBondModal({
                         {step === "success" ? "Sale Listed Successfully!" : "Sell Bond"}
                       </h2>
                       <p className="text-sm text-gray-600 mt-1">
-                        {step === "success" 
-                          ? "Your bond has been listed for sale" 
+                        {step === "success"
+                          ? "Your bond has been listed for sale"
                           : `Sell units of ${row.name}`
                         }
                       </p>
@@ -551,7 +551,7 @@ function SellBondModal({
 
                 {/* Content */}
                 <div className="p-6">
-                  
+
                   {/* Bond Info Card */}
                   {(step === "input" || step === "confirm") && (
                     <motion.div
@@ -574,7 +574,7 @@ function SellBondModal({
                           </div>
                         </div>
                       </div>
-                      
+
                       <div className="grid grid-cols-2 gap-4 text-sm">
                         <div>
                           <p className="text-gray-500">Available Units</p>
@@ -618,7 +618,7 @@ function SellBondModal({
                             MAX
                           </button>
                         </div>
-                        
+
                         {/* Amount Slider */}
                         <div className="mt-4">
                           <input
@@ -754,7 +754,7 @@ function SellBondModal({
                       <p className="text-gray-600 text-sm mb-4">
                         Your {amount.toLocaleString()} units have been listed for sale
                       </p>
-                      
+
                       {transactionHash && (
                         <div className="bg-gray-50 rounded-xl p-3 text-xs">
                           <p className="text-gray-600 mb-1">Transaction Hash:</p>
@@ -870,7 +870,7 @@ export default function EarningsPage() {
     isOpen: false,
     row: null
   });
-  const  currentUser = useCurrentUser();
+  const currentUser = useCurrentUser();
   const sliderRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -974,10 +974,10 @@ export default function EarningsPage() {
     try {
       // TODO: Replace with actual sell logic from blockchain
       console.log("Selling", amount, "units of", sellModal.row.id);
-      
+
       // Simulate API call
       await new Promise(resolve => setTimeout(resolve, 1000));
-      
+
       // Update local state if needed
       // setRows(prev => prev.map(r => 
       //   r.id === sellModal.row!.id 
@@ -1251,11 +1251,10 @@ export default function EarningsPage() {
             <button
               type="button"
               onClick={() => setViewMode("cards")}
-              className={`p-2 rounded-lg border text-gray-500 hover:bg-gray-50 transition-colors ${
-                viewMode === "cards"
+              className={`p-2 rounded-lg border text-gray-500 hover:bg-gray-50 transition-colors ${viewMode === "cards"
                   ? "bg-gray-100 border-[#5B50D9] text-[#5B50D9]"
                   : "border-gray-200"
-              }`}
+                }`}
               title="Card view"
             >
               <GridIcon className="w-4 h-4" />
@@ -1263,11 +1262,10 @@ export default function EarningsPage() {
             <button
               type="button"
               onClick={() => setViewMode("table")}
-              className={`p-2 rounded-lg border text-gray-500 hover:bg-gray-50 transition-colors ${
-                viewMode === "table"
+              className={`p-2 rounded-lg border text-gray-500 hover:bg-gray-50 transition-colors ${viewMode === "table"
                   ? "bg-gray-100 border-[#5B50D9] text-[#5B50D9]"
                   : "border-gray-200"
-              }`}
+                }`}
               title="Table view"
             >
               <ListIcon className="w-4 h-4" />
@@ -1317,168 +1315,56 @@ export default function EarningsPage() {
                     </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {error && (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="px-6 py-6 text-center text-red-500 text-sm"
-                      >
-                        {error}
-                      </td>
-                    </tr>
-                  )}
-
-                  {!error && sortedRows.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan={7}
-                        className="px-6 py-6 text-center text-gray-500 text-sm"
-                      >
-                        {searchQuery.trim()
-                          ? "No earnings match your search."
-                          : "No earnings to display yet."}
-                      </td>
-                    </tr>
-                  )}
-
-                  {!error &&
-                    sortedRows.map((row) => {
-                      const matured = isMatured(row.maturity);
-                      const redeemDisabled = !matured || row.disabled;
+                <tbody className="bg-white divide-y divide-gray-200 dark:divide-gray-700 dark:bg-gray-900">
+                  {earnings.assetData && earnings.assetData.length > 0 ? (
+                    earnings.assetData.map((asset, index) => {
+                      const {
+                        name,
+                        tenor,
+                        totalAmount,
+                        maturity,
+                        accruedInterest,
+                      } = asset;
 
                       return (
-                        <tr
-                          key={row.id}
-                          className="hover:bg-gray-50/60 transition-colors"
-                        >
-                          {/* Bond */}
-                          <td className="px-6 py-4 align-top">
-                            <div className="space-y-0.5">
-                              <p className="text-sm font-semibold text-gray-900">
-                                {row.name}
-                              </p>
-                              <p className="text-xs text-gray-500">
-                                {row.bondType}
-                              </p>
-                              <p className="text-xs text-gray-400">
-                                Purchased on {row.purchaseDate}
-                              </p>
-                            </div>
+                        <tr key={index} className="hover:bg-gray-50 dark:hover:bg-gray-800">
+                          <td className="px-4 py-4 text-sm font-medium whitespace-nowrap text-gray-800 dark:text-white flex items-center space-x-3">
+                            <img
+                              src="/b_face.svg"
+                              alt="Asset Logo"
+                              width={32}
+                              height={32}
+                            />
+                            <span>{name ?? "N/A"}</span>
                           </td>
 
-                          {/* Rate */}
-                          <td className="px-4 py-4 align-top">
-                            <p className="text-sm font-semibold text-emerald-600">
-                              {(row.ratePct * 100).toFixed(2)}%
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              Fixed coupon rate
-                            </p>
+                          <td className="px-4 py-4 text-sm whitespace-nowrap text-gray-800 dark:text-gray-200">
+                            {tenor ?? "--"}
                           </td>
 
-                          {/* Interest */}
-                          <td className="px-4 py-4 align-top">
-                            <p className="text-sm font-semibold text-gray-900">
-                              Nu.{" "}
-                              {row.interestAccrued.toLocaleString(undefined, {
-                                maximumFractionDigits: 2,
-                              })}
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              Accrued to date
-                            </p>
+                          <td className="px-4 py-4 text-sm whitespace-nowrap text-gray-800 dark:text-gray-200">
+                            Nu. {(totalAmount ?? 0).toLocaleString()}
                           </td>
 
-                          {/* Principal */}
-                          <td className="px-4 py-4 align-top">
-                            <p className="text-sm font-semibold text-gray-900">
-                              Nu.{" "}
-                              {row.totalInvestment.toLocaleString(undefined, {
-                                maximumFractionDigits: 2,
-                              })}
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              Face value: Nu.{" "}
-                              {row.faceValue.toLocaleString(undefined, {
-                                maximumFractionDigits: 2,
-                              })}
-                            </p>
+                          <td className="px-4 py-4 text-sm whitespace-nowrap text-gray-800 dark:text-gray-200">
+                            {maturity ? new Date(maturity).toLocaleDateString() : "--"}
                           </td>
 
-                          {/* Maturity */}
-                          <td className="px-4 py-4 align-top">
-                            <p className="text-sm font-semibold text-gray-900">
-                              {row.maturity}
-                            </p>
-                            <p className="text-xs text-gray-500">
-                              {matured ? "Maturity reached" : "Ongoing tenure"}
-                            </p>
-                          </td>
-
-                          {/* Status pill */}
-                          <td className="px-4 py-4 align-top">
-                            <div className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 border text-xs bg-gray-50 border-gray-200">
-                              {matured ? (
-                                <>
-                                  <IoCheckmarkCircle className="w-4 h-4 text-emerald-600" />
-                                  <span className="text-emerald-700 font-medium">
-                                    Ready to redeem
-                                  </span>
-                                </>
-                              ) : (
-                                <>
-                                  <IoLockClosed className="w-4 h-4 text-amber-500" />
-                                  <span className="text-amber-700 font-medium">
-                                    Locked till maturity
-                                  </span>
-                                </>
-                              )}
-                            </div>
-                          </td>
-
-                          {/* Actions - UPDATED with Sell button */}
-                          <td className="px-6 py-4 align-top text-right">
-                            <div className="flex items-center justify-end gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedRow(row)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-800 hover:bg-gray-50 transition-colors"
-                              >
-                                <IoEyeOutline className="w-4 h-4" />
-                                View
-                              </button>
-
-                              {/* Sell Button */}
-                              <button
-                                type="button"
-                                onClick={() => openSellModal(row)}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 hover:border-red-300 transition-colors"
-                              >
-                                <IoArrowRedoOutline className="w-4 h-4" />
-                                Sell
-                              </button>
-
-                              {/* Redeem Button */}
-                              <button
-                                type="button"
-                                onClick={() => handleRedeem(row)}
-                                disabled={redeemDisabled}
-                                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold border transition-colors ${
-                                  redeemDisabled
-                                    ? "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed"
-                                    : "border-[#5B50D9] bg-[#5B50D9] text-white hover:bg-[#4a45b5]"
-                                }`}
-                              >
-                                <IoCheckmarkCircle className="w-4 h-4" />
-                                Redeem
-                              </button>
-                            </div>
+                          <td className="px-4 py-4 text-sm whitespace-nowrap text-gray-800 dark:text-gray-200">
+                            Nu. {(accruedInterest ?? 0).toLocaleString()}
                           </td>
                         </tr>
                       );
-                    })}
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-4 text-center text-gray-500 dark:text-gray-400">
+                        No assets found
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
+
               </table>
             </div>
           </motion.div>
@@ -1582,7 +1468,7 @@ export default function EarningsPage() {
                       <IoEyeOutline className="w-3.5 h-3.5" />
                       View
                     </button>
-                    
+
                     {/* Sell Button */}
                     <button
                       type="button"
@@ -1592,17 +1478,16 @@ export default function EarningsPage() {
                       <IoArrowRedoOutline className="w-3.5 h-3.5" />
                       Sell
                     </button>
-                    
+
                     {/* Redeem Button */}
                     <button
                       type="button"
                       onClick={() => handleRedeem(row)}
                       disabled={redeemDisabled}
-                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold border transition-colors ${
-                        redeemDisabled
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold border transition-colors ${redeemDisabled
                           ? "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed"
                           : "border-[#5B50D9] bg-[#5B50D9] text-white hover:bg-[#4a45b5]"
-                      }`}
+                        }`}
                     >
                       <IoCheckmarkCircle className="w-3.5 h-3.5" />
                       Redeem
@@ -1732,7 +1617,7 @@ export default function EarningsPage() {
                         <IoEyeOutline className="w-3.5 h-3.5" />
                         View
                       </button>
-                      
+
                       {/* Sell Button */}
                       <button
                         type="button"
@@ -1742,17 +1627,16 @@ export default function EarningsPage() {
                         <IoArrowRedoOutline className="w-3.5 h-3.5" />
                         Sell
                       </button>
-                      
+
                       {/* Redeem Button */}
                       <button
                         type="button"
                         onClick={() => handleRedeem(row)}
                         disabled={redeemDisabled}
-                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold border transition-colors ${
-                          redeemDisabled
+                        className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold border transition-colors ${redeemDisabled
                             ? "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed"
                             : "border-[#5B50D9] bg-[#5B50D9] text-white hover:bg-[#4a45b5]"
-                        }`}
+                          }`}
                       >
                         <IoCheckmarkCircle className="w-3.5 h-3.5" />
                         Redeem
@@ -1893,7 +1777,7 @@ export default function EarningsPage() {
                     >
                       Close
                     </button>
-                    
+
                     {/* Sell Button */}
                     <button
                       type="button"
@@ -1903,7 +1787,7 @@ export default function EarningsPage() {
                       <IoArrowRedoOutline className="w-4 h-4" />
                       Sell
                     </button>
-                    
+
                     {/* Redeem Button */}
                     <button
                       type="button"
@@ -1911,12 +1795,11 @@ export default function EarningsPage() {
                       disabled={
                         !isMatured(selectedRow.maturity) || selectedRow.disabled
                       }
-                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold border transition-colors ${
-                        !isMatured(selectedRow.maturity) ||
-                        selectedRow.disabled
+                      className={`flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold border transition-colors ${!isMatured(selectedRow.maturity) ||
+                          selectedRow.disabled
                           ? "border-gray-200 bg-gray-100 text-gray-400 cursor-not-allowed"
                           : "border-[#5B50D9] bg-[#5B50D9] text-white hover:bg-[#4a45b5]"
-                      }`}
+                        }`}
                     >
                       <IoCheckmarkCircle className="w-4 h-4" />
                       Redeem
