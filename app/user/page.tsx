@@ -1,727 +1,1050 @@
 "use client";
 
-import { motion } from "framer-motion";
-import { useRef } from "react";
-import UserNavbar from "@/Components/UserNavbar"; 
-import Footer from "../../Components/UserFooter";
+import { useState, useMemo, useEffect } from "react";
+import Image from "next/image";
+import { useRouter } from "next/navigation";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  IoSearch,
+  IoFilter,
+  IoDocumentTextOutline,
+  IoClose,
+  IoTrendingUp,
+  IoStatsChart,
+  IoWallet,
+} from "react-icons/io5";
 
-// Enhanced animations
-const fadeInUp = {
-  initial: { opacity: 0, y: 40 },
-  animate: { opacity: 1, y: 0 },
-  transition: { duration: 0.7, ease: [0.25, 0.46, 0.45, 0.94] }
+import Navbar from "@/Components/UserNavbar";
+import Footer from "@/Components/UserFooter";
+
+// ✅ SERVER FUNCTIONS
+import { fetchBonds } from "@/server/bond/creation";
+import { fetchResaleBonds } from "@/server/db_actions/action";
+
+// ========================= Types =========================
+
+type Status = "up" | "down" | "flat";
+type MarketTab = "primary" | "resale";
+
+// internal table row shape for this page
+interface TableBond {
+  id: string;
+  name: string;
+  interestRate: number;   // % per annum
+  totalUnits: number;     // units (not tenths)
+  availableUnits: number; // units (not tenths)
+  faceValue: number;      // BTN per unit (not cents)
+  status: Status;
+  disabled?: boolean;
+  market: MarketTab;
+}
+
+// Raw bond shape (aligned with Investor page logic)
+interface BondCurrent {
+  id: string;
+  bond_name: string;
+  interest_rate: string;
+  tl_unit_offered: number;     // tenths
+  tl_unit_subscribed: number;  // tenths
+  face_value: bigint | number;
+}
+
+interface BondResale {
+  id: string;
+  bond_name: string;
+  interest_rate: string;
+  tl_unit_subscribed: number;  // tenths (used as offered)
+  face_value: bigint | number;
+}
+
+// ========================= Animation variants =========================
+
+const fadeIn = {
+  initial: { opacity: 0, y: 8, scale: 0.995 },
+  whileInView: { opacity: 1, y: 0, scale: 1 },
+  transition: { duration: 0.45, ease: "easeOut" },
+  viewport: { once: true, margin: "-10% 0% -10% 0%" },
 };
 
-const staggerContainer = {
-  animate: {
-    transition: {
-      staggerChildren: 0.15
-    }
-  }
-};
-
-const cardHover = {
-  whileHover: { 
-    y: -8, 
-    scale: 1.02,
-    transition: { 
-      type: "spring", 
-      stiffness: 300, 
-      damping: 20 
-    } 
+const tableRowVariants = {
+  hidden: { opacity: 0, y: 10 },
+  visible: {
+    opacity: 1,
+    y: 0,
+    transition: { duration: 0.3 },
   },
-  whileTap: { scale: 0.98 }
+  exit: { opacity: 0, y: -10 },
 };
 
-const floatAnimation = {
-  animate: {
-    y: [0, -15, 0],
-    transition: {
-      duration: 4,
-      repeat: Infinity,
-      ease: "easeInOut"
-    }
+// ========================= Number formatters =========================
+
+const nfInt = new Intl.NumberFormat("en-IN");
+const nfCurrency = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "BTN",
+  currencyDisplay: "narrowSymbol",
+  maximumFractionDigits: 0,
+});
+
+// ========================= Helper: BigInt → number =========================
+
+const safeBigIntToNumber = (value: bigint | number | undefined | null): number => {
+  if (value == null) return 0;
+  if (typeof value === "number") return value;
+
+  // value is bigint
+  if (value > BigInt(Number.MAX_SAFE_INTEGER)) {
+    console.warn("BigInt value exceeds safe integer range, truncating");
+    // same pattern as your investor page helper
+    return Number(value) / 10;
   }
+  return Number(value);
 };
 
-const gradientShift = {
-  animate: {
-    backgroundPosition: ["0% 50%", "100% 50%", "0% 50%"],
-    transition: {
-      duration: 8,
-      repeat: Infinity,
-      ease: "linear"
+// ========================= Helper: map API → TableBond =========================
+
+function mapCurrentBondToTableBond(b: BondCurrent): TableBond {
+  const interestRate = parseFloat(b.interest_rate ?? "0");
+
+  // `tl_unit_offered` and `tl_unit_subscribed` are tenths -> divide by 10 to get units
+  const offeredTenths = Number(b.tl_unit_offered ?? 0);
+  const subscribedTenths = Number(b.tl_unit_subscribed ?? 0);
+
+  const totalUnits = offeredTenths / 10;
+  const availableUnits = Math.max(0, (offeredTenths - subscribedTenths) / 10);
+
+  const faceValueBTN = safeBigIntToNumber(b.face_value);
+
+  const status: Status = availableUnits === 0 ? "down" : "up";
+
+  return {
+    id: String(b.id),
+    name: b.bond_name ?? "Untitled Bond",
+    interestRate,
+    totalUnits,
+    availableUnits,
+    faceValue: faceValueBTN,
+    status,
+    disabled: availableUnits === 0,
+    market: "primary",
+  };
+}
+
+function mapResaleBondToTableBond(l: BondResale): TableBond {
+  const interestRate = parseFloat(l.interest_rate ?? "0");
+
+  // For resale we treat `tl_unit_subscribed` as total listed units (tenths)
+  const listedTenths = Number(l.tl_unit_subscribed ?? 0);
+  const totalUnits = listedTenths / 10;
+  const availableUnits = totalUnits; // all listed units are available for now
+
+  const faceValueBTN = safeBigIntToNumber(l.face_value);
+
+  const status: Status = totalUnits > 0 ? "up" : "down";
+
+  return {
+    id: String(l.id),
+    name: l.bond_name ?? "Resale Listing",
+    interestRate,
+    totalUnits,
+    availableUnits,
+    faceValue: faceValueBTN,
+    status,
+    disabled: totalUnits === 0,
+    market: "resale",
+  };
+}
+
+// ========================= Filter Dropdown =========================
+
+function FilterDropdown({
+  activeFilter,
+  setActiveFilter,
+  close,
+}: {
+  activeFilter: "all" | "active" | "inactive";
+  setActiveFilter: (f: "all" | "active" | "inactive") => void;
+  close: () => void;
+}) {
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: -10 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -10 }}
+      className="absolute top-full right-0 mt-2 w-48 bg-white rounded-xl shadow-lg border border-gray-200 py-2 z-50"
+    >
+      <div className="px-4 py-2 border-b border-gray-100">
+        <span className="text-sm font-medium text-gray-700">
+          Filter Bonds
+        </span>
+      </div>
+      {[
+        { key: "all", label: "All Bonds" },
+        { key: "active", label: "Active Only" },
+        { key: "inactive", label: "Inactive Only" },
+      ].map((filter) => (
+        <button
+          key={filter.key}
+          onClick={() => {
+            setActiveFilter(filter.key as "all" | "active" | "inactive");
+            close();
+          }}
+          className={`w-full flex items-center gap-3 px-4 py-2.5 text-sm hover:bg-gray-50 transition-colors duration-150 ${
+            activeFilter === filter.key
+              ? "bg-blue-50 text-blue-600"
+              : "text-gray-700"
+          }`}
+        >
+          <div
+            className={`w-2 h-2 rounded-full ${
+              filter.key === "all"
+                ? "bg-gray-400"
+                : filter.key === "active"
+                ? "bg-emerald-500"
+                : "bg-red-500"
+            }`}
+          />
+          <span>{filter.label}</span>
+        </button>
+      ))}
+    </motion.div>
+  );
+}
+
+// ========================= Main Component =========================
+
+export default function BondsSection() {
+  const router = useRouter();
+
+  // Dynamic data
+  const [primaryBonds, setPrimaryBonds] = useState<TableBond[]>([]);
+  const [resaleBonds, setResaleBonds] = useState<TableBond[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [activeFilter, setActiveFilter] =
+    useState<"all" | "active" | "inactive">("all");
+  const [showFilterDropdown, setShowFilterDropdown] = useState(false);
+  const [activeMarket, setActiveMarket] = useState<MarketTab>("primary");
+
+  // ✅ Navigate to bond details with bondId as query param
+  const goToBondDetails = (bondId: string) => {
+    router.push(`/user/aboutus/tokens?bondId=${bondId}`);
+  };
+
+  // ========== Fetch data on mount (using same backend logic as investor page) ==========
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadBonds() {
+      try {
+        setLoading(true);
+        setError(null);
+
+        const [primaryRaw, resaleRaw] = await Promise.all([
+          // current offerings
+          fetchBonds(1, 50, false),
+          // resale listings
+          fetchResaleBonds(1, 50),
+        ]);
+
+        if (cancelled) return;
+
+        const primaryMapped: TableBond[] = (primaryRaw || []).map(
+          (b: any) => mapCurrentBondToTableBond(b as BondCurrent)
+        );
+
+        const resaleMapped: TableBond[] = (resaleRaw || []).map(
+          (l: any) => mapResaleBondToTableBond(l as BondResale)
+        );
+
+        setPrimaryBonds(primaryMapped);
+        setResaleBonds(resaleMapped);
+      } catch (err) {
+        console.error("Failed to load bonds:", err);
+        if (!cancelled) {
+          setError("Failed to load bonds. Please try again later.");
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
     }
-  }
-};
 
-export default function UserLanding() {
-  const constraintsRef = useRef(null);
+    loadBonds();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ========== Derived rows based on selected market ==========
+
+  const baseRowsForMarket = useMemo(() => {
+    return activeMarket === "primary" ? primaryBonds : resaleBonds;
+  }, [activeMarket, primaryBonds, resaleBonds]);
+
+  // Search + filter
+  const filteredRows = useMemo(() => {
+    return baseRowsForMarket.filter((row) => {
+      const matchesSearch = row.name
+        .toLowerCase()
+        .includes(searchQuery.toLowerCase());
+      const matchesFilter =
+        activeFilter === "all" ||
+        (activeFilter === "active" && !row.disabled) ||
+        (activeFilter === "inactive" && row.disabled);
+
+      return matchesSearch && matchesFilter;
+    });
+  }, [baseRowsForMarket, searchQuery, activeFilter]);
+
+  // Simple stats for active market
+  const stats = useMemo(() => {
+    if (baseRowsForMarket.length === 0) return null;
+
+    const totalOfferings = baseRowsForMarket.length;
+    const avgInterest =
+      baseRowsForMarket.reduce((sum, b) => sum + b.interestRate, 0) /
+      baseRowsForMarket.length;
+    const totalUnits = baseRowsForMarket.reduce(
+      (sum, b) => sum + b.totalUnits,
+      0
+    );
+    const avgFaceValue =
+      baseRowsForMarket.reduce((sum, b) => sum + b.faceValue, 0) /
+      baseRowsForMarket.length;
+
+    return { totalOfferings, avgInterest, totalUnits, avgFaceValue };
+  }, [baseRowsForMarket]);
+
+  // Newly added card – dynamic from top few bonds (across both markets)
+  const newlyAdded = useMemo(() => {
+    const combined = [...primaryBonds, ...resaleBonds];
+    if (combined.length === 0) return [];
+
+    // Assume backend returns them sorted by created_at desc
+    return combined.slice(0, 4).map((bond) => ({
+      name: bond.name,
+      rate: `+${bond.interestRate.toFixed(2)}% yr`,
+      // total "volume" = face value per unit * total units
+      amount: nfCurrency.format(bond.faceValue * bond.totalUnits),
+    }));
+  }, [primaryBonds, resaleBonds]);
+
+  const primaryCount = primaryBonds.length;
+  const resaleCount = resaleBonds.length;
 
   return (
-    <>
-      {/* Sticky Navbar */}
-      <UserNavbar />
+    <main className="bg-white w-full min-h-screen">
+      <Navbar />
 
-      {/* Main Content */}
-      <main className="min-h-screen bg-white text-neutral-900 pt-8 sm:pt-10 overflow-x-hidden">
-        {/* ===== Outer Container ===== */}
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 sm:py-10 lg:py-12">
-          {/* ===== Hero + Mission/Vision/Claim Funds ===== */}
-          <motion.div 
-            className="grid grid-cols-1 gap-6 md:gap-8 lg:grid-cols-12"
-            variants={staggerContainer}
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true, amount: 0.2 }}
-          >
-            {/* LEFT: Hero */}
-            <motion.section
-              variants={fadeInUp}
-              className="col-span-1 rounded-3xl relative overflow-hidden lg:col-span-7 text-white"
+      {/* BONDS SECTION – hero + newly added + BTN coin card */}
+      <section className="w-full bg-white py-8 sm:py-10">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
+            {/* LEFT: Newly added bonds */}
+            <motion.div
+              {...fadeIn}
+              className="bg-white border border-gray-200 rounded-2xl px-6 sm:px-8 py-6 shadow-sm hover:shadow-md transition-all duration-200"
             >
-              {/* Animated Gradient Background */}
-              <motion.div 
-                className="absolute inset-0 bg-gradient-to-br from-indigo-500 via-violet-600 to-purple-800"
-                variants={gradientShift}
-                animate="animate"
-              />
-              
-              {/* Subtle grid pattern */}
-              <div className="absolute inset-0 opacity-10 bg-[linear-gradient(rgba(255,255,255,0.1)_1px,transparent_1px),linear-gradient(90deg,rgba(255,255,255,0.1)_1px,transparent_1px)] bg-[size:4rem_4rem]" />
-              
-              <div className="relative z-10 p-6 sm:p-8 lg:p-12">
-                <motion.div 
-                  className="mb-5 sm:mb-7 inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1.5 sm:px-4 sm:py-2 text-xs sm:text-sm font-medium backdrop-blur border border-white/20"
-                  whileHover={{ scale: 1.05 }}
-                  transition={{ type: "spring", stiffness: 400, damping: 17 }}
-                >
-                  <motion.span 
-                    className="block h-2 w-2 rounded-full bg-white/80"
-                    animate={{ scale: [1, 1.2, 1] }}
-                    transition={{ duration: 2, repeat: Infinity }}
-                  />
-                  Invest in the nation&apos;s growth
-                </motion.div>
-
-                <motion.h1 
-                  className="text-[2.25rem] sm:text-5xl md:text-6xl lg:text-[4.25rem] font-bold leading-[1.05] tracking-tight"
-                  variants={staggerContainer}
-                >
-                  <motion.span variants={fadeInUp} className="block">Bhutan&apos;s</motion.span>
-                  <motion.span variants={fadeInUp} className="block">Digital</motion.span>
-                  <motion.span variants={fadeInUp} className="block">Bond</motion.span>
-                  <motion.span variants={fadeInUp} className="block">Market</motion.span>
-                </motion.h1>
-
-                <motion.p 
-                  className="mt-4 sm:mt-6 max-w-md text-white/90 text-sm sm:text-base font-medium"
-                  variants={fadeInUp}
-                >
-                  With secure, transparent digital
-                  <br />
-                  bonds.
-                </motion.p>
-
-                {/* Floating elements */}
-                <motion.div
-                  className="absolute top-8 right-8 w-16 h-16 rounded-full bg-white/10 backdrop-blur-sm"
-                  variants={floatAnimation}
-                  animate="animate"
-                />
-                <motion.div
-                  className="absolute bottom-12 left-12 w-8 h-8 rounded-full bg-white/5 backdrop-blur-sm"
-                  variants={floatAnimation}
-                  animate="animate"
-                  style={{ animationDelay: '1s' }}
-                />
-              </div>
-            </motion.section>
-
-            {/* RIGHT: Mission / Vision / Claim Funds */}
-            <motion.section
-              variants={fadeInUp}
-              className="col-span-1 grid grid-cols-1 gap-6 md:gap-8 lg:col-span-5"
-            >
-              {/* Top row: Mission + Vision */}
-              <div className="grid grid-cols-1 gap-6 md:gap-8 sm:grid-cols-2">
-                <motion.div
-                  {...cardHover}
-                  className="rounded-3xl bg-gradient-to-br from-blue-500 to-blue-600 p-5 sm:p-6 text-white shadow-xl relative overflow-hidden group"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <div className="relative z-10">
-                    <h3 className="text-xl sm:text-2xl font-semibold">Mission</h3>
-                    <p className="mt-3 sm:mt-4 text-xs sm:text-sm leading-relaxed text-white/90">
-                      &quot;To develop and establish a fair, orderly and transparent securities
-                      market with the objective to facilitate efficient mobilization and
-                      allocation of capital and ensure apt regulation to maintain market
-                      integrity and investor confidence&quot;
-                    </p>
-                  </div>
-                </motion.div>
-
-                <motion.div
-                  {...cardHover}
-                  className="rounded-3xl bg-gradient-to-br from-indigo-600 to-indigo-800 p-5 sm:p-6 text-white shadow-xl relative overflow-hidden group"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <div className="relative z-10">
-                    <h3 className="text-xl sm:text-2xl font-semibold">Vision</h3>
-                    <p className="mt-3 sm:mt-4 text-xs sm:text-sm leading-relaxed text-white/90">
-                      &quot;To become an integral part of the financial system and participate
-                      in the nation building&quot;
-                    </p>
-                  </div>
-                </motion.div>
+              <div className="flex items-center justify-between mb-5">
+                <h2 className="text-[15px] font-semibold text-gray-800">
+                  Newly added bonds
+                </h2>
+                <span className="flex-1 ml-3 h-[2px] bg-indigo-700 rounded" />
               </div>
 
-              {/* Bottom row: Claim Unclaimed Funds */}
-              <motion.div
-                {...cardHover}
-                className="rounded-3xl bg-gradient-to-br from-gray-900 to-black p-5 sm:p-6 md:p-7 lg:p-8 text-white shadow-2xl relative overflow-hidden group"
-                ref={constraintsRef}
-              >
-                {/* Animated background elements */}
-                <motion.div 
-                  className="absolute -top-20 -right-20 w-40 h-40 rounded-full bg-white/5"
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 20, repeat: Infinity, ease: "linear" }}
-                />
-                
-                <div className="grid grid-cols-1 items-start gap-6 md:gap-8 sm:grid-cols-3 relative z-10">
-                  {/* Illustration */}
-                  <motion.div 
-                    className="order-last sm:order-first sm:col-span-1"
-                    whileHover={{ rotate: -2, scale: 1.05 }}
-                    transition={{ type: "spring", stiffness: 300, damping: 15 }}
-                  >
-                    <div className="mx-auto h-36 w-28 sm:h-40 sm:w-32 -rotate-6 overflow-hidden rounded-xl bg-gradient-to-b from-slate-800 to-slate-900 p-3 sm:p-4 shadow-inner border border-white/10">
-                      <div className="mx-auto mt-0.5 h-24 w-20 rounded-lg bg-white/95 p-2.5 sm:p-3 shadow-md">
-                        <div className="mx-auto mb-1 h-4 w-14 rounded bg-slate-200" />
-                        <div className="flex items-start gap-2">
-                          <div className="mt-1 h-6 w-6 shrink-0 rounded-full bg-violet-400" />
-                          <div className="flex-1 space-y-1 pt-1">
-                            <div className="h-2 w-full rounded bg-slate-200" />
-                            <div className="h-2 w-11/12 rounded bg-slate-200" />
-                            <div className="h-2 w-10/12 rounded bg-slate-200" />
-                            <div className="h-2 w-8/12 rounded bg-slate-200" />
-                          </div>
+              {loading && newlyAdded.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  Loading latest bonds...
+                </p>
+              ) : newlyAdded.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  No bonds available yet.
+                </p>
+              ) : (
+                <ul className="space-y-3 sm:space-y-4">
+                  {newlyAdded.map((bond, i) => (
+                    <motion.li
+                      key={bond.name + i}
+                      initial={{ opacity: 0, x: -10 }}
+                      animate={{ opacity: 1, x: 0 }}
+                      transition={{ delay: i * 0.08 }}
+                      className="flex items-center justify-between text-[14px] sm:text-sm text-gray-700 hover:bg-gray-50 p-2 rounded-lg transition-colors"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="relative h-8 w-8 rounded-lg bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+                          <Image
+                            src="/logo.png"
+                            alt={bond.name}
+                            width={16}
+                            height={16}
+                            className="object-contain"
+                          />
                         </div>
+                        <span className="font-medium">{bond.name}</span>
                       </div>
-                    </div>
-                  </motion.div>
+                      <div className="flex items-center gap-4">
+                        <span className="text-green-500 font-medium bg-green-50 px-2 py-1 rounded-md">
+                          {bond.rate}
+                        </span>
+                        <span className="text-gray-900 font-semibold">
+                          {bond.amount}
+                        </span>
+                      </div>
+                    </motion.li>
+                  ))}
+                </ul>
+              )}
+            </motion.div>
 
-                  {/* Copy */}
-                  <div className="sm:col-span-2">
-                    <motion.h3 
-                      className="text-2xl sm:text-3xl font-semibold leading-tight"
-                      whileInView={{ opacity: 1, x: 0 }}
-                      initial={{ opacity: 0, x: 20 }}
-                      transition={{ duration: 0.6 }}
+            {/* RIGHT: BTN Coin CTA */}
+            <motion.div
+              {...fadeIn}
+              transition={{ delay: 0.1 }}
+              className="bg-gradient-to-br from-blue-50 to-indigo-100 border border-blue-200 rounded-2xl px-6 sm:px-8 py-6 flex flex-col sm:flex-row items-center gap-5 sm:gap-6 shadow-sm hover:shadow-md transition-all duration-200"
+            >
+              <div className="flex-shrink-0">
+                <div className="relative h-20 w-20 bg-white rounded-2xl shadow-sm flex items-center justify-center">
+                  <Image
+                    src="/coin.png"
+                    alt="BTN Coin"
+                    width={40}
+                    height={40}
+                    className="object-contain"
+                  />
+                </div>
+              </div>
+              <div className="text-center sm:text-left">
+                <h3 className="text-[15px] sm:text-lg font-semibold text-gray-800 leading-snug">
+                  Turn your Ngultrum into Digital BTN Coins
+                </h3>
+                <p className="text-gray-600 text-sm mt-1 leading-relaxed">
+                  Subscribe instantly, own your share of Bhutan&apos;s digital
+                  future.
+                </p>
+                <button
+                  onClick={() => router.push("/auth/login")}
+                  className="mt-4 bg-[#2F2A7B] hover:bg-[#4338CA] text-white px-5 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 shadow-sm hover:shadow transform hover:-translate-y-0.5"
+                >
+                  Get BTN Coins Now
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        </div>
+      </section>
+
+      {/* TOKEN TABLE / MARKETPLACE SECTION */}
+      <section className="w-full mt-10 pb-20">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          {/* Header */}
+          <motion.div
+            {...fadeIn}
+            className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-8"
+          >
+            <div className="flex-1">
+              <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-gray-900">
+                Bond marketplace
+              </h2>
+              <p className="mt-2 text-sm text-gray-600 max-w-3xl">
+                Explore Bhutanese government and corporate bonds in both
+                primary and resale markets. View interest rates, available
+                units, and indicative face values.
+              </p>
+
+              {/* Active Filter Badge */}
+              {activeFilter !== "all" && (
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  className="flex items-center gap-2 mt-3"
+                >
+                  <span className="text-sm text-gray-600">
+                    Active filter:
+                  </span>
+                  <div className="inline-flex items-center gap-2 px-3 py-1 bg-blue-100 text-blue-700 rounded-full text-sm">
+                    <span>
+                      {activeFilter === "all"
+                        ? "All Bonds"
+                        : activeFilter === "active"
+                        ? "Active Only"
+                        : "Inactive Only"}
+                    </span>
+                    <button
+                      onClick={() => setActiveFilter("all")}
+                      className="hover:text-blue-900 transition-colors"
+                      aria-label="Clear filter"
                     >
-                      Claim Your
-                      <br />
-                      Unclaimed Funds
-                    </motion.h3>
-                    <motion.p 
-                      className="mt-3 sm:mt-4 text-xs sm:text-sm leading-relaxed text-white/85"
-                      whileInView={{ opacity: 1, x: 0 }}
-                      initial={{ opacity: 0, x: 20 }}
-                      transition={{ duration: 0.6, delay: 0.1 }}
-                    >
-                      The Royal Securities Exchange of Bhutan (RSEB) is safeguarding Nu. 87.4
-                      million in unclaimed funds, including Nu. 77.5 million in dividends from
-                      14 listed companies and Nu. 9.9 million in share proceeds from 5 delisted
-                      companies.
-                    </motion.p>
-                    
-                    <motion.button
-                      className="mt-6 px-6 py-3 bg-white text-black rounded-full font-semibold text-sm hover:bg-gray-100 transition-colors duration-300 shadow-lg"
-                      whileHover={{ scale: 1.05 }}
-                      whileTap={{ scale: 0.95 }}
-                    >
-                      Claim Now
-                    </motion.button>
+                      <IoClose className="w-3 h-3" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </div>
+
+            {/* Search + Filter */}
+            <div className="flex flex-col sm:flex-row items-stretch gap-3 w-full lg:w-auto">
+              <div className="relative flex-1 min-w-0">
+                <div className="relative">
+                  <IoSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full h-11 pl-10 pr-4 rounded-xl border border-gray-300 bg-white text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
+                    placeholder="Search bonds..."
+                  />
+                </div>
+              </div>
+
+              {/* Filter Button with Dropdown */}
+              <div className="filter-dropdown-container relative">
+                <button
+                  className="h-11 px-4 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 transition-colors flex items-center gap-2 justify-center sm:justify-start min-w-[100px]"
+                  onClick={() =>
+                    setShowFilterDropdown(!showFilterDropdown)
+                  }
+                  aria-expanded={showFilterDropdown}
+                  aria-haspopup="true"
+                >
+                  <IoFilter className="w-4 h-4 text-gray-600" />
+                  <span className="text-sm font-medium text-gray-700 whitespace-nowrap">
+                    Filter
+                  </span>
+                </button>
+
+                <AnimatePresence>
+                  {showFilterDropdown && (
+                    <FilterDropdown
+                      activeFilter={activeFilter}
+                      setActiveFilter={setActiveFilter}
+                      close={() => setShowFilterDropdown(false)}
+                    />
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+          </motion.div>
+
+          {/* Error / Loading banner */}
+          {error && (
+            <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-sm text-red-800">
+              {error}
+            </div>
+          )}
+
+          {loading && baseRowsForMarket.length === 0 && (
+            <div className="mb-4 text-sm text-gray-500">
+              Loading bonds...
+            </div>
+          )}
+
+          {/* Stats Overview */}
+          {stats && (
+            <motion.div
+              {...fadeIn}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6 sm:mb-8"
+            >
+              <div className="bg-white rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-gray-200 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs sm:text-sm font-medium text-gray-600">
+                      Total{" "}
+                      {activeMarket === "primary"
+                        ? "offerings"
+                        : "resale listings"}
+                    </p>
+                    <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+                      {stats.totalOfferings}
+                    </p>
+                  </div>
+                  <div className="w-10 h-10 sm:w-12 sm:h-12 bg-blue-50 rounded-lg sm:rounded-xl flex items-center justify-center">
+                    <IoDocumentTextOutline className="w-5 h-5 sm:w-6 sm:h-6 text-blue-600" />
                   </div>
                 </div>
-              </motion.div>
-            </motion.section>
-          </motion.div>
+              </div>
 
-          {/* ===== About Section ===== */}
-          <motion.section
-            variants={fadeInUp}
-            initial="initial"
-            whileInView="animate"
-            viewport={{ once: true, amount: 0.2 }}
-            className="mx-auto mt-16 max-w-7xl px-4 sm:px-6 lg:px-8"
-          >
-            <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12">
-              {/* LEFT: About copy */}
-              <motion.div 
-                className="lg:col-span-5"
-                variants={staggerContainer}
-              >
-                <motion.h2 
-                  className="text-3xl sm:text-4xl font-extrabold tracking-tight"
-                  variants={fadeInUp}
-                >
-                  About RSEB
-                </motion.h2>
-                <motion.p 
-                  className="mt-6 text-[0.95rem] sm:text-base leading-7 text-neutral-700"
-                  variants={fadeInUp}
-                >
-                  The Royal Securities Exchange of Bhutan (RSEB), established in August 1993
-                  under the Royal Monetary Authority, began trading on 11 October the same
-                  year. Its aim is to promote share ownership, mobilize savings, raise equity,
-                  and provide liquidity. Supported by the Asian Development Bank, it was later
-                  incorporated under the Companies Act 2000 and is regulated by the Financial
-                  Services Act 2011. RSEB became autonomous in 1996 and now operates with five
-                  brokerage firms—subsidiaries of four financial institutions plus DrukyuI
-                  Securities Broker Pvt. Ltd. Shareholders increased from 1,828 in 1993 to over
-                  62,610 by 2018, with listed companies rising from four to 21 and market
-                  capitalization from Nu. 493.40 million to Nu. 29.36 billion. In April 2012,
-                  RSEB introduced the Integrated System, developed by InfoTech Pvt. Ltd. with
-                  World Bank support, replacing the manual system and improving market
-                  efficiency.
-                </motion.p>
-              </motion.div>
-
-              {/* RIGHT: Cards area */}
-              <motion.div 
-                className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-6 sm:gap-8"
-                variants={staggerContainer}
-              >
-                {/* RSEB logo */}
-                <motion.div
-                  {...cardHover}
-                  className="rounded-2xl bg-gradient-to-br from-white to-gray-50 shadow-xl border border-gray-100 flex items-center justify-center h-[220px] sm:h-[240px] md:h-[270px] lg:h-[300px] relative overflow-hidden group"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-br from-blue-500/5 to-purple-500/5 opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <img
-                    src="/RSEB.png"
-                    alt="RSEB"
-                    className="max-h-[78%] md:max-h-[82%] w-auto object-contain relative z-10 transform group-hover:scale-110 transition-transform duration-500"
-                  />
-                </motion.div>
-
-                {/* Slush Wallet */}
-                <motion.div
-                  {...cardHover}
-                  className="rounded-2xl bg-gradient-to-br from-gray-900 to-black text-white shadow-xl flex flex-col items-center justify-center h-[220px] sm:h-[240px] md:h-[270px] lg:h-[300px] relative overflow-hidden group"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-tr from-white/5 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <motion.img
-                    src="/slush.png"
-                    alt="Slush Wallet"
-                    className="h-14 sm:h-16 md:h-20 lg:h-24 w-auto object-contain mb-3 sm:mb-4 relative z-10"
-                    whileHover={{ rotate: 5 }}
-                  />
-                  <div className="text-lg sm:text-xl md:text-2xl font-extrabold leading-tight text-center relative z-10">
-                    Slush
-                    <br />
-                    Wallet
-                  </div>
-                </motion.div>
-
-                {/* SUI Blockchain */}
-                <motion.div
-                  {...cardHover}
-                  className="rounded-2xl bg-gradient-to-br from-[#4DA2FF] to-[#2D76CC] text-white shadow-xl flex flex-col items-center justify-center h-[220px] sm:h-[240px] md:h-[270px] lg:h-[300px] relative overflow-hidden group"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-tr from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <motion.img
-                    src="/sui drop.png"
-                    alt="SUI droplet"
-                    className="h-14 sm:h-16 md:h-20 lg:h-24 w-auto object-contain mb-3 sm:mb-4 relative z-10"
-                    animate={{ y: [0, -10, 0] }}
-                    transition={{ duration: 3, repeat: Infinity }}
-                  />
-                  <div className="text-lg sm:text-xl md:text-2xl font-extrabold leading-tight text-center relative z-10">
-                    SUI
-                    <br />
-                    Blockchain
-                  </div>
-                </motion.div>
-
-                {/* Secure Wallet */}
-                <motion.div
-                  {...cardHover}
-                  className="rounded-2xl bg-gradient-to-br from-[#8B5CF6] to-[#7C3AED] text-white shadow-xl flex flex-col items-center justify-center h-[220px] sm:h-[240px] md:h-[270px] lg:h-[300px] relative overflow-hidden group"
-                >
-                  <div className="absolute inset-0 bg-gradient-to-tr from-white/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                  <motion.img
-                    src="/wallet.png"
-                    alt="Secure Wallet"
-                    className="h-14 sm:h-16 md:h-20 lg:h-24 w-auto object-contain mb-3 sm:mb-4 relative z-10"
-                    whileHover={{ scale: 1.1 }}
-                  />
-                  <div className="text-lg sm:text-xl md:text-2xl font-extrabold leading-tight text-center relative z-10">
-                    Secure
-                    <br />
-                    Wallet
-                  </div>
-                </motion.div>
-              </motion.div>
-            </div>
-          </motion.section>
-        </div>
-
-        {/* ===== Scalable Blockchain Section ===== */}
-        <motion.section
-          variants={fadeInUp}
-          initial="initial"
-          whileInView="animate"
-          viewport={{ once: true, amount: 0.15 }}
-          className="mt-12 sm:mt-16 lg:mt-20 w-screen relative left-1/2 right-1/2 -mx-[50vw] overflow-hidden"
-        >
-          {/* Animated gradient background */}
-          <motion.div 
-            className="absolute inset-0 bg-gradient-to-br from-[#5B4AE3] via-[#6C43E0] to-[#4338CA]"
-            variants={gradientShift}
-            animate="animate"
-          />
-          
-          {/* Floating particles */}
-          <div className="absolute inset-0">
-            {[...Array(5)].map((_, i) => (
-              <motion.div
-                key={i}
-                className="absolute rounded-full bg-white/10"
-                style={{
-                  width: Math.random() * 100 + 50,
-                  height: Math.random() * 100 + 50,
-                  left: `${Math.random() * 100}%`,
-                  top: `${Math.random() * 100}%`,
-                }}
-                animate={{
-                  y: [0, -30, 0],
-                  opacity: [0.3, 0.7, 0.3],
-                }}
-                transition={{
-                  duration: Math.random() * 10 + 10,
-                  repeat: Infinity,
-                  delay: Math.random() * 5,
-                }}
-              />
-            ))}
-          </div>
-
-          <div className="relative z-10 mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-14 sm:py-16 lg:py-20">
-            <div className="grid grid-cols-1 items-center gap-8 md:gap-10 md:grid-cols-12">
-              {/* Left: coin image */}
-              <motion.div
-                className="flex justify-center md:col-span-5"
-                whileHover={{ scale: 1.05 }}
-                transition={{ type: "spring", stiffness: 200, damping: 15 }}
-              >
-                <motion.div 
-                  className="rounded-2xl p-2 sm:p-4"
-                  animate={{ rotateY: [0, 5, 0] }}
-                  transition={{ duration: 8, repeat: Infinity }}
-                >
-                  <img
-                    src="/coin.png"
-                    alt="Sui Coin"
-                    className="h-56 w-56 sm:h-72 sm:w-72 object-contain drop-shadow-[0_0_25px_rgba(0,255,255,0.4)]"
-                  />
-                </motion.div>
-              </motion.div>
-
-              {/* Right: text content */}
-              <motion.div 
-                className="md:col-span-7 text-white"
-                variants={staggerContainer}
-              >
-                <motion.div 
-                  className="inline-flex items-center rounded-full border border-white/30 px-3.5 py-1 text-[10px] sm:text-xs uppercase tracking-wide bg-white/10 backdrop-blur-sm"
-                  variants={fadeInUp}
-                >
-                  Innovative &amp; Reliable
-                </motion.div>
-                <motion.h2 
-                  className="mt-5 sm:mt-6 text-3xl sm:text-4xl font-extrabold leading-tight"
-                  variants={fadeInUp}
-                >
-                  The Future of
-                  <br />
-                  Scalable Blockchain.
-                </motion.h2>
-                <motion.p 
-                  className="mt-3 sm:mt-4 max-w-2xl text-white/90 text-sm sm:text-base"
-                  variants={fadeInUp}
-                >
-                  Sui harnesses cutting-edge architecture and parallel transaction processing
-                  to deliver unmatched speed, security, and efficiency—paving the way for a
-                  new era of decentralized applications and digital assets.
-                </motion.p>
-
-                <motion.div 
-                  className="mt-8 sm:mt-10 grid grid-cols-1 gap-6 sm:gap-8 sm:grid-cols-2"
-                  variants={staggerContainer}
-                >
-                  <motion.div variants={fadeInUp}>
-                    <h3 className="text-lg sm:text-xl font-semibold flex items-center gap-2">
-                      <motion.span 
-                        className="w-2 h-2 bg-cyan-400 rounded-full"
-                        animate={{ scale: [1, 1.5, 1] }}
-                        transition={{ duration: 2, repeat: Infinity }}
-                      />
-                      High Performance
-                    </h3>
-                    <p className="mt-2 sm:mt-3 text-white/85 text-sm">
-                      Experience lightning-fast transactions powered by Sui&apos;s unique
-                      object-centric model and horizontal scalability.
+              <div className="bg-white rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-gray-200 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs sm:text-sm font-medium text-gray-600">
+                      Avg. Interest
                     </p>
-                  </motion.div>
-                  <motion.div variants={fadeInUp}>
-                    <h3 className="text-lg sm:text-xl font-semibold flex items-center gap-2">
-                      <motion.span 
-                        className="w-2 h-2 bg-green-400 rounded-full"
-                        animate={{ scale: [1, 1.5, 1] }}
-                        transition={{ duration: 2, repeat: Infinity, delay: 0.5 }}
-                      />
-                      Secure by Design
-                    </h3>
-                    <p className="mt-2 sm:mt-3 text-white/85 text-sm">
-                      Built with security-first principles ensuring your assets and data
-                      remain protected at all times.
+                    <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+                      {stats.avgInterest.toFixed(2)}%
                     </p>
-                  </motion.div>
-                </motion.div>
-              </motion.div>
-            </div>
-          </div>
-        </motion.section>
+                  </div>
+                  <div className="w-10 h-10 sm:w-12 sm:h-12 bg-green-50 rounded-lg sm:rounded-xl flex items-center justify-center">
+                    <IoTrendingUp className="w-5 h-5 sm:w-6 sm:h-6 text-green-600" />
+                  </div>
+                </div>
+              </div>
 
-        {/* ===== Our Story Section ===== */}
-        <motion.section
-          variants={fadeInUp}
-          initial="initial"
-          whileInView="animate"
-          viewport={{ once: true, amount: 0.2 }}
-          className="mx-auto mt-20 sm:mt-24 lg:mt-28 max-w-7xl px-4 sm:px-6 lg:px-12"
-        >
-          <div className="grid grid-cols-1 items-center gap-12 sm:gap-16 lg:gap-20 lg:grid-cols-12">
-            {/* Left Content */}
-            <motion.div 
-              className="lg:col-span-6"
-              variants={staggerContainer}
-            >
-              <motion.h2 
-                className="text-3xl sm:text-4xl font-extrabold text-black"
-                variants={fadeInUp}
-              >
-                Our story
-              </motion.h2>
-              <motion.div 
-                className="mt-6 sm:mt-8 space-y-5 sm:space-y-6 leading-8 sm:leading-9 text-neutral-700 text-[0.98rem] sm:text-[1.05rem]"
-                variants={staggerContainer}
-              >
-                <motion.p variants={fadeInUp}>
-                  Founded in 2023, RSEB Bhutan was born out of a vision to simplify and
-                  modernize Bhutan&apos;s energy and resources sector…
-                </motion.p>
-                <motion.p variants={fadeInUp}>
-                  What began as an initiative to bridge these gaps has grown into a trusted
-                  platform that empowers communities…
-                </motion.p>
-                <motion.p variants={fadeInUp}>
-                  As we continue our journey, we remain committed to building a future where
-                  technology and sustainability work hand in hand…
-                </motion.p>
-              </motion.div>
-            </motion.div>
+              <div className="bg-white rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-gray-200 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs sm:text-sm font-medium text-gray-600">
+                      Total Units
+                    </p>
+                    <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+                      {nfInt.format(stats.totalUnits)}
+                    </p>
+                  </div>
+                  <div className="w-10 h-10 sm:w-12 sm:h-12 bg-purple-50 rounded-lg sm:rounded-xl flex items-center justify-center">
+                    <IoStatsChart className="w-5 h-5 sm:w-6 sm:h-6 text-purple-600" />
+                  </div>
+                </div>
+              </div>
 
-            {/* Right Tilted Card */}
-            <motion.div
-              className="lg:col-span-6"
-              variants={fadeInUp}
-            >
-              <motion.div 
-                className="relative mx-auto w-full max-w-[560px]"
-                whileHover={{ scale: 1.02 }}
-                transition={{ type: "spring", stiffness: 200, damping: 15 }}
-              >
-                <motion.div
-                  className="absolute inset-0 translate-x-6 sm:translate-x-8 translate-y-8 sm:translate-y-10 rounded-[28px] sm:rounded-[32px] bg-[#BDA9FF] opacity-90 shadow-[0_12px_35px_rgba(0,0,0,0.08)]"
-                  aria-hidden="true"
-                  animate={{ rotate: [0, 1, 0] }}
-                  transition={{ duration: 6, repeat: Infinity }}
-                />
-                <motion.div 
-                  className="relative rotate-[5deg] sm:rotate-[6deg] rounded-[28px] sm:rounded-[32px] bg-gradient-to-br from-[#7C5CFB] via-[#6C4FE0] to-[#3C28A1] p-8 sm:p-10 text-white shadow-2xl border border-white/10"
-                  whileHover={{ rotate: 0, scale: 1.05 }}
-                  transition={{ type: "spring", stiffness: 200, damping: 15 }}
-                >
-                  <h3 className="text-xl sm:text-2xl font-bold">Our Goal at RSEB Bhutan</h3>
-                  <p className="mt-4 sm:mt-5 text-[0.98rem] sm:text-[1.05rem] leading-7 sm:leading-8 text-white/90">
-                    The RSEB provides a platform for equity capital, encourages wider share
-                    ownership, and manages unclaimed funds for shareholders.
-                  </p>
-                </motion.div>
-              </motion.div>
-            </motion.div>
-          </div>
-        </motion.section>
-
-        {/* ===== Our Core Value ===== */}
-        <motion.section
-          variants={fadeInUp}
-          initial="initial"
-          whileInView="animate"
-          viewport={{ once: true, amount: 0.2 }}
-          className="mx-auto mt-16 sm:mt-20 lg:mt-24 max-w-7xl px-4 sm:px-6 lg:px-8"
-        >
-          <motion.div 
-            className="flex justify-end"
-            variants={fadeInUp}
-          >
-            <h2 className="text-right font-extrabold text-black leading-[0.9] text-[2.75rem] md:text-[4.25rem] lg:text-[6rem] bg-gradient-to-r from-purple-600 to-blue-600 bg-clip-text text-transparent">
-              Our Core Value
-            </h2>
-          </motion.div>
-
-          <motion.div 
-            className="mt-6 sm:mt-8 grid items-start gap-8 md:gap-10 lg:grid-cols-12"
-            variants={staggerContainer}
-          >
-            <div className="lg:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-x-8 md:gap-x-12 gap-y-8 md:gap-y-10">
-              {(() => {
-                const card =
-                  "rounded-[14px] bg-gradient-to-br from-[#7C5CFB] via-[#6C4FE0] to-[#2F2A7B] p-6 sm:p-8 text-white shadow-[0_30px_60px_-20px_rgba(0,0,0,0.25)] border border-white/10 relative overflow-hidden group";
-                return (
-                  <>
-                    <motion.div 
-                      {...cardHover} 
-                      className={card}
-                      variants={fadeInUp}
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                      <div className="relative z-10">
-                        <h3 className="mb-3 sm:mb-4 text-[1.5rem] sm:text-[2rem] font-extrabold">
-                          Transparency
-                        </h3>
-                        <p className="max-w-[22rem] text-[0.98rem] sm:text-[1.02rem] leading-7 text-white/90">
-                          We uphold openness and accountability, fostering trust among all
-                          stakeholders.
-                        </p>
-                      </div>
-                    </motion.div>
-
-                    <div className="hidden md:block" />
-
-                    <motion.div 
-                      {...cardHover} 
-                      className={card}
-                      variants={fadeInUp}
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                      <div className="relative z-10">
-                        <h3 className="mb-3 sm:mb-4 text-[1.5rem] sm:text-[2rem] font-extrabold">
-                          Sustainability
-                        </h3>
-                        <p className="max-w-[22rem] text-[0.98rem] sm:text-[1.02rem] leading-7 text-white/90">
-                          We are dedicated to protecting the environment and ensuring long-term
-                          growth.
-                        </p>
-                      </div>
-                    </motion.div>
-
-                    <motion.div 
-                      {...cardHover} 
-                      className={card}
-                      variants={fadeInUp}
-                    >
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
-                      <div className="relative z-10">
-                        <h3 className="mb-3 sm:mb-4 text-[1.5rem] sm:text-[2rem] font-extrabold">
-                          Innovation
-                        </h3>
-                        <p className="max-w-[22rem] text-[0.98rem] sm:text-[1.02rem] leading-7 text-white/90">
-                          We embrace technology and creativity to drive progress in Bhutan&apos;s
-                          energy sector.
-                        </p>
-                      </div>
-                    </motion.div>
-                  </>
-                );
-              })()}
-            </div>
-
-            <motion.div 
-              className="lg:col-span-5"
-              variants={fadeInUp}
-            >
-              <div className="ml-auto max-w-[560px] text-right text-black">
-                <motion.div 
-                  className="text-[0.98rem] sm:text-[1.05rem] leading-6 text-neutral-700 mb-3 sm:mb-4"
-                  variants={staggerContainer}
-                >
-                  <motion.p variants={fadeInUp}>The principles that</motion.p>
-                  <motion.p variants={fadeInUp}>guide everything we do</motion.p>
-                  <motion.p variants={fadeInUp}>at RSEB</motion.p>
-                </motion.div>
-
-                <motion.div variants={staggerContainer}>
-                  <motion.p 
-                    className="text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    Our <span className="font-extrabold">mission</span>
-                  </motion.p>
-                  <motion.p 
-                    className="text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    is to build trust, drive
-                  </motion.p>
-                  <motion.p 
-                    className="text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    progress, and
-                  </motion.p>
-                  <motion.p 
-                    className="mt-1 text-[1.75rem] sm:text-[2.25rem] font-extrabold leading-[1.2]"
-                    variants={fadeInUp}
-                  >
-                    create
-                  </motion.p>
-                  <motion.p 
-                    className="mt-1 text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    a resilient future where
-                  </motion.p>
-                  <motion.p 
-                    className="text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    innovation, sustainability, and
-                  </motion.p>
-                  <motion.p 
-                    className="text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    community empowerment go
-                  </motion.p>
-                  <motion.p 
-                    className="text-[1.4rem] sm:text-[1.75rem] leading-[1.25]"
-                    variants={fadeInUp}
-                  >
-                    hand in hand
-                  </motion.p>
-                </motion.div>
+              <div className="bg-white rounded-xl sm:rounded-2xl p-4 sm:p-6 border border-gray-200 shadow-sm">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-xs sm:text-sm font-medium text-gray-600">
+                      Avg. Face Value
+                    </p>
+                    <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
+                      {nfCurrency.format(stats.avgFaceValue)}
+                    </p>
+                  </div>
+                  <div className="w-10 h-10 sm:w-12 sm:h-12 bg-amber-50 rounded-lg sm:rounded-xl flex items-center justify-center">
+                    <IoWallet className="w-5 h-5 sm:w-6 sm:h-6 text-amber-600" />
+                  </div>
+                </div>
               </div>
             </motion.div>
-          </motion.div>
-        </motion.section>
+          )}
 
-        <Footer/>
-      </main>
-    </>
+          {/* Tabs for Primary / Resale */}
+          <div className="mt-4 border-b border-gray-200">
+            <div
+              className="flex gap-1"
+              role="tablist"
+              aria-label="Bond markets"
+            >
+              <button
+                role="tab"
+                aria-selected={activeMarket === "primary"}
+                onClick={() => setActiveMarket("primary")}
+                className={`relative inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold transition-colors rounded-t-lg ${
+                  activeMarket === "primary"
+                    ? "text-[#5B50D9] border-b-2 border-[#5B50D9] bg-white"
+                    : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                <span>Primary Offerings</span>
+                <span
+                  className={`inline-flex items-center justify-center text-xs font-medium rounded-full px-2 py-1 min-w-6 ${
+                    activeMarket === "primary"
+                      ? "bg-[#5B50D9]/10 text-[#5B50D9]"
+                      : "bg-gray-100 text-gray-600"
+                  }`}
+                >
+                  {primaryCount}
+                </span>
+              </button>
+
+              <button
+                role="tab"
+                aria-selected={activeMarket === "resale"}
+                onClick={() => setActiveMarket("resale")}
+                className={`relative inline-flex items-center gap-2 px-4 py-3 text-sm font-semibold transition-colors rounded-t-lg ${
+                  activeMarket === "resale"
+                    ? "text-[#5B50D9] border-b-2 border-[#5B50D9] bg-white"
+                    : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                }`}
+              >
+                <span>Resale Market</span>
+                <span
+                  className={`inline-flex items-center justify-center text-xs font-medium rounded-full px-2 py-1 min-w-6 ${
+                    activeMarket === "resale"
+                      ? "bg-[#5B50D9]/10 text-[#5B50D9]"
+                      : "bg-gray-100 text-gray-600"
+                  }`}
+                >
+                  {resaleCount}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {/* Empty State */}
+          {!loading && filteredRows.length === 0 && (
+            <motion.div
+              initial={{ opacity: 0, y: 20 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mt-8 rounded-2xl border-2 border-dashed border-gray-300 bg-white p-8 text-center"
+            >
+              <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <IoDocumentTextOutline className="w-8 h-8 text-gray-400" />
+              </div>
+              <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                No bonds found
+              </h3>
+              <p className="text-gray-600 mb-4 max-w-sm mx-auto">
+                {searchQuery || activeFilter !== "all"
+                  ? "No bonds match your current filters. Try adjusting your search or filters."
+                  : "No bond offerings available at the moment."}
+              </p>
+              {(searchQuery || activeFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setActiveFilter("all");
+                  }}
+                  className="inline-flex items-center rounded-lg border border-gray-300 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors"
+                >
+                  Clear all filters
+                </button>
+              )}
+            </motion.div>
+          )}
+
+          {/* Desktop Table */}
+          {filteredRows.length > 0 && (
+            <motion.div
+              {...fadeIn}
+              className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm mt-6 hidden lg:block"
+            >
+              <div className="hidden lg:block">
+                <table className="min-w-full divide-y divide-gray-200">
+                  <thead className="bg-gray-50/80">
+                    <tr>
+                      <th
+                        scope="col"
+                        className="py-4 pl-6 pr-3 text-left text-sm font-semibold text-gray-900"
+                      >
+                        Bond Details
+                      </th>
+                      <th
+                        scope="col"
+                        className="py-4 px-4 text-left text-sm font-semibold text-gray-900"
+                      >
+                        Interest Rate
+                      </th>
+                      <th
+                        scope="col"
+                        className="py-4 px-4 text-left text-sm font-semibold text-gray-900"
+                      >
+                        Total Units
+                      </th>
+                      <th
+                        scope="col"
+                        className="py-4 px-4 text-left text-sm font-semibold text-gray-900"
+                      >
+                        Unit Available
+                      </th>
+                      <th
+                        scope="col"
+                        className="py-4 px-4 text-left text-sm font-semibold text-gray-900"
+                      >
+                        Face Value (Nu)
+                      </th>
+                      <th
+                        scope="col"
+                        className="py-4 pl-4 pr-6 text-left text-sm font-semibold text-gray-900"
+                      >
+                        Action
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 bg-white">
+                    <AnimatePresence>
+                      {filteredRows.map((row) => {
+                        const disabled = !!row.disabled;
+                        const dimClass = disabled
+                          ? "text-gray-300"
+                          : "text-gray-900";
+
+                        const pct =
+                          row.totalUnits > 0
+                            ? (row.availableUnits / row.totalUnits) * 100
+                            : 0;
+
+                        let progressColor = "#2563EB"; // blue
+                        if (pct === 0) progressColor = "#9CA3AF"; // gray
+                        else if (pct === 100) progressColor = "#10B981"; // green
+
+                        return (
+                          <motion.tr
+                            key={row.id}
+                            variants={tableRowVariants}
+                            initial="hidden"
+                            animate="visible"
+                            exit="exit"
+                            className="group hover:bg-gray-50/50 transition-colors"
+                          >
+                            {/* Bond details */}
+                            <td className="py-5 pl-6 pr-3">
+                              <div className="flex items-center gap-4">
+                                <div className="relative flex-shrink-0">
+                                  <div className="relative h-12 w-12 rounded-xl border border-gray-200 bg-white grid place-items-center shadow-sm group-hover:shadow-md transition-shadow">
+                                    <Image
+                                      src="/RSEB.png"
+                                      alt="Bond"
+                                      width={24}
+                                      height={24}
+                                      className={`object-contain ${
+                                        disabled ? "opacity-40" : ""
+                                      }`}
+                                    />
+                                  </div>
+                                  <span
+                                    aria-hidden="true"
+                                    className={`absolute -bottom-1 -right-1 h-3 w-3 rounded-full ring-2 ring-white ${
+                                      row.status === "up"
+                                        ? "bg-emerald-500"
+                                        : row.status === "down"
+                                        ? "bg-red-500"
+                                        : "bg-blue-500"
+                                    }`}
+                                  />
+                                </div>
+                                <div>
+                                  <span
+                                    className={`text-base font-semibold ${dimClass} block`}
+                                  >
+                                    {row.name}
+                                  </span>
+                                  <span
+                                    className={`text-sm ${
+                                      disabled
+                                        ? "text-gray-300"
+                                        : "text-gray-500"
+                                    } mt-0.5 block`}
+                                  >
+                                    {row.market === "primary"
+                                      ? "Primary Offering"
+                                      : "Resale Listing"}
+                                  </span>
+                                </div>
+                              </div>
+                            </td>
+
+                            {/* Interest rate */}
+                            <td className="py-5 px-4">
+                              <div
+                                className={`text-lg font-bold ${
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-emerald-600"
+                                }`}
+                              >
+                                {row.interestRate.toFixed(2)}%
+                              </div>
+                              <div className="text-xs text-gray-500 mt-0.5">
+                                per annum
+                              </div>
+                            </td>
+
+                            {/* Total Units */}
+                            <td className="py-5 px-4">
+                              <div
+                                className={`text-base font-medium ${
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-gray-900"
+                                }`}
+                              >
+                                {nfInt.format(row.totalUnits)}
+                              </div>
+                            </td>
+
+                            {/* Available Units */}
+                            <td className="py-5 px-4">
+                              <div
+                                className={`text-base font-medium ${
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-gray-900"
+                                }`}
+                              >
+                                {nfInt.format(row.availableUnits)}
+                                <span className="text-sm text-gray-500 font-normal ml-1">
+                                  / {nfInt.format(row.totalUnits)}
+                                </span>
+                              </div>
+                              <div className="w-full bg-gray-200 rounded-full h-1.5 mt-2">
+                                <div
+                                  className="h-1.5 rounded-full transition-all duration-500"
+                                  style={{
+                                    width: `${Math.min(100, pct)}%`,
+                                    backgroundColor: progressColor,
+                                  }}
+                                />
+                              </div>
+                            </td>
+
+                            {/* Face Value */}
+                            <td className="py-5 px-4">
+                              <div
+                                className={`text-base font-bold ${
+                                  disabled
+                                    ? "text-gray-300"
+                                    : "text-gray-900"
+                                }`}
+                              >
+                                {nfCurrency.format(row.faceValue)}
+                              </div>
+                              <div className="text-xs text-gray-500 mt-0.5">
+                                per unit
+                              </div>
+                            </td>
+
+                            {/* Action */}
+                            <td className="py-5 pl-4 pr-6">
+                              <button
+                                type="button"
+                                onClick={() => goToBondDetails(row.id)}
+                                className="inline-flex items-center gap-2 rounded-lg bg-[#5B50D9] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#4a45b5] transition-colors shadow-sm hover:shadow-md transform hover:-translate-y-0.5"
+                              >
+                                <IoDocumentTextOutline className="w-4 h-4" />
+                                View Details
+                              </button>
+                            </td>
+                          </motion.tr>
+                        );
+                      })}
+                    </AnimatePresence>
+                  </tbody>
+                </table>
+              </div>
+            </motion.div>
+          )}
+
+          {/* Mobile Cards */}
+          {filteredRows.length > 0 && (
+            <div className="lg:hidden space-y-4 p-4 mt-4">
+              <AnimatePresence>
+                {filteredRows.map((row) => {
+                  const disabled = !!row.disabled;
+                  const dimClass = disabled
+                    ? "text-gray-300"
+                    : "text-gray-900";
+                  const rateClass = disabled
+                    ? "text-gray-300"
+                    : "text-emerald-600";
+
+                  const pct =
+                    row.totalUnits > 0
+                      ? (row.availableUnits / row.totalUnits) * 100
+                      : 0;
+
+                  let progressColor = "#2563EB";
+                  if (pct === 0) progressColor = "#9CA3AF";
+                  else if (pct === 100) progressColor = "#10B981";
+
+                  return (
+                    <motion.div
+                      key={row.id}
+                      variants={tableRowVariants}
+                      initial="hidden"
+                      animate="visible"
+                      exit="exit"
+                      className="bg-white rounded-2xl p-5 shadow-sm border border-gray-200 hover:shadow-md transition-shadow"
+                    >
+                      {/* Header */}
+                      <div className="flex items-start justify-between mb-4">
+                        <div className="flex items-center gap-3">
+                          <div className="relative">
+                            <div className="relative h-12 w-12 rounded-xl border border-gray-200 bg-white grid place-items-center shadow-sm">
+                              <Image
+                                src="/RSEB.png"
+                                alt="Bond"
+                                width={24}
+                                height={24}
+                                className={`object-contain ${
+                                  disabled ? "opacity-40" : ""
+                                }`}
+                              />
+                            </div>
+                            <span
+                              aria-hidden="true"
+                              className={`absolute -bottom-1 -right-1 h-3 w-3 rounded-full ring-2 ring-white ${
+                                row.status === "up"
+                                  ? "bg-emerald-500"
+                                  : row.status === "down"
+                                  ? "bg-red-500"
+                                  : "bg-blue-500"
+                              }`}
+                            />
+                          </div>
+                          <div>
+                            <h3 className={`text-lg font-semibold ${dimClass}`}>
+                              {row.name}
+                            </h3>
+                            <p className="text-sm text-gray-500">
+                              {row.market === "primary"
+                                ? "Primary Offering"
+                                : "Resale Listing"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className={`text-lg font-bold ${rateClass}`}>
+                          {row.interestRate.toFixed(2)}%
+                        </div>
+                      </div>
+
+                      {/* Details Grid */}
+                      <div className="grid grid-cols-2 gap-4 mb-4">
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-gray-500">
+                            Total Units
+                          </p>
+                          <p className={`text-base font-semibold ${dimClass}`}>
+                            {nfInt.format(row.totalUnits)}
+                          </p>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-gray-500">
+                            Available
+                          </p>
+                          <p className={`text-base font-semibold ${dimClass}`}>
+                            {nfInt.format(row.availableUnits)}
+                          </p>
+                          <div className="w-full bg-gray-200 rounded-full h-1.5">
+                            <div
+                              className="h-1.5 rounded-full"
+                              style={{
+                                width: `${Math.min(100, pct)}%`,
+                                backgroundColor: progressColor,
+                              }}
+                            />
+                          </div>
+                        </div>
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-gray-500">
+                            Face Value
+                          </p>
+                          <p className={`text-base font-bold ${dimClass}`}>
+                            {nfCurrency.format(row.faceValue)}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Action Button */}
+                      <div className="pt-3 border-top border-gray-100">
+                        <button
+                          type="button"
+                          onClick={() => goToBondDetails(row.id)}
+                          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B50D9] px-4 py-3 text-sm font-semibold text-white hover:bg-[#4a45b5] transition-colors shadow-sm transform hover:-translate-y-0.5"
+                        >
+                          <IoDocumentTextOutline className="w-4 h-4" />
+                          View Bond Details
+                        </button>
+                      </div>
+                    </motion.div>
+                  );
+                })}
+              </AnimatePresence>
+            </div>
+          )}
+        </div>
+      </section>
+
+      <Footer />
+    </main>
   );
 }
