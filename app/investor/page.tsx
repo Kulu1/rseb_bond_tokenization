@@ -1193,7 +1193,7 @@ export default function InvestorPage() {
                     <div>
                       <p className="text-xs sm:text-sm font-medium text-gray-600">Total Units</p>
                       <p className="text-xl sm:text-2xl font-bold text-gray-900 mt-1">
-                        {stats.totalUnits.toLocaleString()}
+                        {(stats.totalUnits / 10).toLocaleString()}
                       </p>
                     </div>
                     <div className="w-10 h-10 sm:w-12 sm:h-12 bg-purple-50 rounded-lg sm:rounded-xl flex items-center justify-center">
